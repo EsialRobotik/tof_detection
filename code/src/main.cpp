@@ -24,7 +24,7 @@ struct TOF {
     bool init_ok;
     uint16_t last_distance;
     float last_millions_de_photons_par_sedonde;
-    float valid_measure;
+    float reflector_detected;
 };
 
 PCA9535 i2c_mux;
@@ -107,6 +107,8 @@ void initializeSensors() {
             tofs_pool[i].tof.setDistanceMode(VL53L1X::Short);
             tofs_pool[i].tof.setMeasurementTimingBudget((DISTANCE_REFRESH_PREIOD_MS - 2) * 1000);
             tofs_pool[i].tof.startContinuous((DISTANCE_REFRESH_PREIOD_MS - 1));
+            tofs_pool[i].tof.setROICenter(195); // Carré en haut à droite du centre de la matrice SPAD (Single Photon Avalanche Diode)
+            tofs_pool[i].tof.setROISize(16, 8);
             tofs_pool[i].init_ok = true;
             Serial.println(" ok");
             strip.setPixelColor(tofs_pool[i].led_idx, 0, 255, 0);
@@ -138,7 +140,7 @@ void mapSensorsToLeds() {
                 strip.setPixelColor(tofs_pool[i].led_idx, strip.Color(0, 0, 0));
             } else {
                 // Mesure valide = on a détecté notre balise
-                if (tofs_pool[i].valid_measure) {
+                if (tofs_pool[i].reflector_detected) {
                     strip.setPixelColor(tofs_pool[i].led_idx, strip.Color(map(mes, 1500, 0, 0, 255), map(mes, 0, 1500, 0, 255), 0));
                 // Mesure invalide : on considère qu'on a détecté autre chose que notre balise et qu'on peut ignorer
                 } else {
@@ -161,22 +163,21 @@ void sensorValuesToSerial() {
             VL53L1X::RangingData data = tofs_pool[i].tof.ranging_data;
             float photons = tofs_pool[i].tof.ranging_data.peak_signal_count_rate_MCPS;
 
-            // Formule savante de Claude pour calculer la valeur de réflectance en fonction du nombre de photons reçus et de la distance
-            // Généré expérimentalement à partir de mesures à 10, 20 et 30cm sur un catadioptre arrière de vélo : repsectivements 220 à 265 / 140 - 150 / 85 - 95
-            float r = photons * exp(0.00495 * (float) data.range_mm);
-
-            if (r > 200.) { // Valeur indiquée par Claude : si r > 200 alors c'est le catadioptre qu'on voit
-                tofs_pool[i].last_millions_de_photons_par_sedonde = photons;
-                tofs_pool[i].last_distance = data.range_mm;
-                tofs_pool[i].valid_measure = true;
+            if (data.range_mm < 80) {
+                tofs_pool[i].reflector_detected = photons > 225;
+            } else if (data.range_mm < 750) {
+                tofs_pool[i].reflector_detected = photons > 29;
+            } else if (data.range_mm < 1500) {
+                tofs_pool[i].reflector_detected = photons > 14;
             } else {
-                tofs_pool[i].last_millions_de_photons_par_sedonde = photons;
-                tofs_pool[i].last_distance = data.range_mm;
-                tofs_pool[i].valid_measure = false;
+                tofs_pool[i].reflector_detected = photons > 2;
             }
+            tofs_pool[i].last_millions_de_photons_par_sedonde = photons;
+            tofs_pool[i].last_distance = data.range_mm;
+                
             Serial.print(data.range_mm);
             Serial.print('/');
-            Serial.print(r);
+            Serial.print(tofs_pool[i].reflector_detected ? 'Y' : 'N');
             Serial.print('/');
             Serial.print(photons);
         } else {
